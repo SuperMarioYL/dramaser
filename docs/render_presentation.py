@@ -250,11 +250,8 @@ def render(repo: Path) -> None:
                 f'{anchor}" font-weight="{weight}">{escape(local(s))}</text>'
             )
 
-        def para(x, y, s, width, size=18, color="muted", limit=3, anchor="start"):
+        def para(x, y, s, width, size=18, color="muted", anchor="start"):
             rows = textwrap.wrap(local(s), max(8, int(width / (size * 0.57)))) or [""]
-            if len(rows) > limit:
-                rows = rows[:limit]
-                rows[-1] = rows[-1].rstrip(".") + "…"
             return "".join(
                 txt(x, y + i * size * 1.4, t, size, color, anchor) for i, t in enumerate(rows)
             )
@@ -277,8 +274,8 @@ def render(repo: Path) -> None:
             return (
                 f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="12" fill="'
                 f'{p["panel"]}" stroke="{p["line"]}"/>'
-                + para(x + 18, y + 31, title, w - 36, 21, "ink", 2)
-                + para(x + 18, y + 83, detail, w - 36, 17, "muted", 2)
+                + para(x + 18, y + 31, title, w - 36, 21, "ink")
+                + para(x + 18, y + 83, detail, w - 36, 17, "muted")
             )
 
         def particles(cx, cy, rx, ry, count=360):
@@ -351,7 +348,6 @@ def render(repo: Path) -> None:
                 340 if mobile else 530,
                 21 if mobile else 24,
                 "ink",
-                3,
             )
             pts = [
                 (cx - rx * 0.65, cy + ry * 0.4),
@@ -370,6 +366,7 @@ def render(repo: Path) -> None:
 
             # -- architecture: layered blueprint with real modules -------------
             h = 150 + len(nodes) * 145 if mobile else 570
+            card_h = 122 if mobile else 148
             b = txt(28 if mobile else 44, 44, "ARCHITECTURE / DATA FLOW", 13, "muted") + para(
                 28 if mobile else 44,
                 84,
@@ -377,7 +374,6 @@ def render(repo: Path) -> None:
                 344 if mobile else 900,
                 25 if mobile else 30,
                 "ink",
-                2,
             )
             coords = (
                 [(28, 130 + i * 145, 344) for i in range(len(nodes))]
@@ -388,31 +384,32 @@ def render(repo: Path) -> None:
                 a, t = map(int, e[:2])
                 ax, ay, aw = coords[a]
                 bx, by, bw = coords[t]
+                mid = card_h // 2
                 if mobile:
                     if t == a + 1:
-                        d = f"M{ax + aw / 2} {ay + 122}V{by}"
+                        d = f"M{ax + aw / 2} {ay + card_h}V{by}"
                     else:
-                        d = f"M{ax + aw} {ay + 61}H{380 + k % 2 * 8}V{by + 61}H{bx + bw}"
+                        d = f"M{ax + aw} {ay + mid}H{380 + k % 2 * 8}V{by + mid}H{bx + bw}"
                 elif ay == by and abs(a - t) == 1:
-                    d = f"M{ax + aw if bx > ax else ax} {ay + 61}H{bx if bx > ax else bx + bw}"
+                    d = f"M{ax + aw if bx > ax else ax} {ay + mid}H{bx if bx > ax else bx + bw}"
                 else:
-                    sy = ay + 122 if by > ay else ay
-                    ty = by if by > ay else by + 122
+                    sy = ay + card_h if by > ay else ay
+                    ty = by if by > ay else by + card_h
                     lane = (sy + ty) / 2 + k % 3 * 8
                     if by == ay:
-                        sy = ay + 122
-                        ty = by + 122
+                        sy = ay + card_h
+                        ty = by + card_h
                         lane = sy + 24 + k % 3 * 10
                     d = f"M{ax + aw / 2} {sy}V{lane}H{bx + bw / 2}V{ty}"
                 b += line(d)
             for n, (x, y, cw) in zip(nodes, coords, strict=True):
-                b += card(x, y, cw, n["title"], n["detail"])
+                b += card(x, y, cw, n["title"], n["detail"], card_h)
             save("architecture", w, h, name + " architecture",
                  facts["architecture"]["title"], b, mobile)
 
             # -- process: ordered loop, regen touches only drifted work ---------
             steps = facts["process"]["steps"]
-            h = 220 + len(steps) * 155 if mobile else 465
+            h = 260 + len(steps) * 155 if mobile else 465
             b = txt(28 if mobile else 44, 44, "PROCESS / FROM LOCK TO DRAFT", 13, "muted") + para(
                 28 if mobile else 44,
                 84,
@@ -420,7 +417,6 @@ def render(repo: Path) -> None:
                 344 if mobile else 900,
                 25 if mobile else 30,
                 "ink",
-                2,
             )
             if mobile:
                 for i, s in enumerate(steps):
@@ -428,7 +424,7 @@ def render(repo: Path) -> None:
                     if i < len(steps) - 1:
                         b += line(f"M200 {y + 122}V{y + 155}")
                     b += card(28, y, 344, f"{i + 1:02}  " + s["title"], s["detail"])
-                b += para(28, h - 65, facts["process"]["result"], 344, 18, "highlight", 2)
+                b += para(28, h - 80, facts["process"]["result"], 344, 18, "highlight")
             else:
                 cw = (912 - (len(steps) - 1) * 24) / len(steps)
                 for i, s in enumerate(steps):
@@ -436,7 +432,7 @@ def render(repo: Path) -> None:
                     if i < len(steps) - 1:
                         b += line(f"M{x + cw} 237H{x + cw + 24}")
                     b += card(x, 176, cw, f"{i + 1:02}  " + s["title"], s["detail"])
-                b += para(44, 379, facts["process"]["result"], 900, 20, "highlight", 2)
+                b += para(44, 379, facts["process"]["result"], 900, 20, "highlight")
             save("process", w, h, name + " process", facts["process"]["result"], b, mobile)
 
             # -- capabilities: orbital layout of implemented routes -------------
@@ -449,7 +445,6 @@ def render(repo: Path) -> None:
                 344 if mobile else 900,
                 25 if mobile else 30,
                 "ink",
-                2,
             )
             if mobile:
                 b += (

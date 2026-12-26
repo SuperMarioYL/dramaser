@@ -179,12 +179,16 @@ def check_draft(
     duration_tier: int = 60,
     safe_bottom: float = 0.12,
     expected_lines_by_episode: dict[str, list[str]] | None = None,
+    shot_episodes: dict[str, str] | None = None,
 ) -> list[CheckResult]:
     """Verify the exported draft against the vertical-platform contract.
 
-    ``expected_lines_by_episode`` turns on the per-shot subtitle coverage check
-    for the episodes present in this draft (the series-aware caller passes the
-    storyboard; a bare draft check cannot know what was planned).
+    ``shot_episodes`` maps shot id -> episode id for a series-aware check; when
+    present, per-episode totals and subtitle coverage use that explicit map
+    instead of guessing episodes from material names. A bare draft check has no
+    series knowledge, so it validates the draft as one timeline. ``expected_lines_by_episode``
+    turns on per-shot subtitle coverage; an empty video track or unmatched
+    shots can never pass coverage vacuously.
     """
     results: list[CheckResult] = []
     content_path = draft_dir / "draft_content.json"
@@ -219,38 +223,81 @@ def check_draft(
 
     # video segments: material files exist, episode totals stay in tier
     episode_totals: dict[str, int] = {}
-    missing, chained_ok, prev_end = [], True, 0
+    missing_materials: list[str] = []
+    chained_ok, prev_end = True, 0
+    video_segment_count = 0
     for track in video_tracks:
         for segment in track.get("segments", []):
+            video_segment_count += 1
             material = video_materials.get(segment.get("material_id"))
             if material is None or not Path(material.get("path", "")).is_file():
-                missing.append(material.get("material_name", "?") if material else "?")
+                missing_materials.append(
+                    material.get("material_name", "?") if material else "?"
+                )
                 continue
             shot_name = material.get("material_name", "")
-            episode_id = shot_name.rsplit("_s", 1)[0]
             trange_json = segment.get("target_timerange", {})
             start, duration = trange_json.get("start", 0), trange_json.get("duration", 0)
             if start != prev_end:
                 chained_ok = False
             prev_end = start + duration
+            if shot_episodes is None:
+                episode_id = "__draft__"
+            else:
+                episode_id = shot_episodes.get(shot_name)
+                if episode_id is None:
+                    continue
             episode_totals[episode_id] = episode_totals.get(episode_id, 0) + duration
-    results.append(
-        CheckResult("素材文件全部存在", not missing, "缺失：" + ", ".join(missing) if missing else "全部在盘")
-    )
-    results.append(
-        CheckResult("视频段连续无空洞", chained_ok, f"总时长 {prev_end / 1e6:.1f}s")
-    )
-    over_budget = {
-        ep: total for ep, total in episode_totals.items() if total > duration_tier * 1_000_000
-    }
+    if video_segment_count == 0:
+        chained_ok = False
     results.append(
         CheckResult(
-            f"每集不超时长档（{duration_tier}s）",
-            not over_budget,
-            "; ".join(f"{ep}={total / 1e6:.1f}s" for ep, total in over_budget.items())
-            or f"{len(episode_totals)} 集全部达标",
+            "素材文件全部存在",
+            not missing_materials,
+            "缺失：" + ", ".join(missing_materials) if missing_materials else "全部在盘",
         )
     )
+    results.append(
+        CheckResult(
+            "视频段连续无空洞",
+            chained_ok,
+            "视频轨为空（0 段）"
+            if video_segment_count == 0
+            else f"总时长 {prev_end / 1e6:.1f}s",
+        )
+    )
+    if shot_episodes is None:
+        draft_total = episode_totals.get("__draft__", 0)
+        budget_ok = (
+            video_segment_count > 0 and draft_total <= duration_tier * 1_000_000
+        )
+        if budget_ok:
+            budget_detail = f"总时长 {draft_total / 1e6:.1f}s"
+        elif video_segment_count == 0:
+            budget_detail = "视频轨为空（0 段）"
+        else:
+            budget_detail = f"总时长 {draft_total / 1e6:.1f}s 超出 {duration_tier}s"
+        results.append(
+            CheckResult(f"每集不超时长档（{duration_tier}s）", budget_ok, budget_detail)
+        )
+    else:
+        over_budget = {
+            ep: total
+            for ep, total in episode_totals.items()
+            if total > duration_tier * 1_000_000
+        }
+        budget_ok = bool(episode_totals) and not over_budget
+        if over_budget:
+            budget_detail = "; ".join(
+                f"{ep}={total / 1e6:.1f}s" for ep, total in over_budget.items()
+            )
+        elif episode_totals:
+            budget_detail = f"{len(episode_totals)} 集全部达标"
+        else:
+            budget_detail = "draft 中没有匹配分镜的视频段"
+        results.append(
+            CheckResult(f"每集不超时长档（{duration_tier}s）", budget_ok, budget_detail)
+        )
 
     # subtitles: every text segment sits at/above the safe-zone baseline
     required_y = -(1.0 - 2.0 * safe_bottom)
@@ -293,23 +340,39 @@ def check_draft(
     # single-episode export against the full series stays honest.
     if expected_lines_by_episode is not None:
         pool = list(lines_on_track)
-        missing: list[str] = []
+        present_episodes = set(episode_totals)
+        # With an empty/unmatched video track no episode is present, so fall
+        # back to every expected episode: checked stays 0 and coverage fails.
+        candidate_episodes = present_episodes or set(expected_lines_by_episode)
+        missing_lines: list[str] = []
         checked = 0
-        for episode_id, lines in expected_lines_by_episode.items():
-            if episode_id not in episode_totals:
-                continue
-            for line in lines:
+        for episode_id in candidate_episodes:
+            for line in expected_lines_by_episode.get(episode_id, []):
                 checked += 1
                 if line in pool:
                     pool.remove(line)
                 else:
-                    missing.append(f"{episode_id}: {line}")
-        results.append(
-            CheckResult(
-                "每条台词都有字幕",
-                not missing,
-                "缺失：" + "; ".join(missing) if missing else f"{checked} 条台词齐全",
+                    missing_lines.append(f"{episode_id}: {line}")
+        if missing_lines:
+            coverage_ok = False
+            coverage_detail = "缺失：" + "; ".join(missing_lines)
+        elif shot_episodes is not None and (
+            video_segment_count == 0 or not present_episodes
+        ):
+            coverage_ok = False
+            coverage_detail = (
+                "视频轨为空（0 段）"
+                if video_segment_count == 0
+                else "视频段未匹配到期望分镜"
             )
+        elif checked == 0 and any(expected_lines_by_episode.values()):
+            coverage_ok = False
+            coverage_detail = "0 条台词已核对（视频段未匹配到期望分镜）"
+        else:
+            coverage_ok = True
+            coverage_detail = f"{checked} 条台词齐全"
+        results.append(
+            CheckResult("每条台词都有字幕", coverage_ok, coverage_detail)
         )
     return results
 
@@ -320,9 +383,15 @@ def check_draft_for_series(draft_dir: Path, series: Series) -> list[CheckResult]
         episode.id: [shot.line for shot in episode.shots if shot.line]
         for episode in series.episodes
     }
+    shot_episodes = {
+        shot.id: episode.id
+        for episode in series.episodes
+        for shot in episode.shots
+    }
     return check_draft(
         draft_dir,
         duration_tier=geometry.duration_tier,
         safe_bottom=geometry.safe.bottom,
         expected_lines_by_episode={ep: lines for ep, lines in expected.items() if lines},
+        shot_episodes=shot_episodes,
     )

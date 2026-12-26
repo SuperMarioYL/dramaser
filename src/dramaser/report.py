@@ -183,13 +183,28 @@ def _status_mark(shot: Shot) -> str:
 
 def render_report(
     series: Series,
-    drift_shots: dict[str, Shot],
+    drift_shots: dict[str, Shot] | None,
     locked_shots: dict[str, Shot],
     out_path: Path,
     threshold: float,
     mode: str,
 ) -> Path:
-    """Write the Markdown consistency report."""
+    """Write the Markdown consistency report.
+
+    ``drift_shots=None`` renders a single-lane report for generation runs that
+    only scored the locked lane: no unlocked columns and no cross-episode drift
+    conclusion, restricted to the episodes that were actually generated.
+    """
+    single_lane = drift_shots is None
+    if single_lane:
+        episodes = [
+            episode
+            for episode in series.episodes
+            if any(shot.id in locked_shots for shot in episode.shots)
+        ]
+    else:
+        episodes = list(series.episodes)
+
     lines = [
         f"# {series.title} — 一致性报告",
         "",
@@ -199,43 +214,78 @@ def render_report(
         "",
         "## 逐镜头评分",
         "",
-        "| 镜头 | 台词 | 无锁定评分 | 状态 | 锁定评分 | 状态 |",
-        "| --- | --- | --- | --- | --- | --- |",
     ]
-    for episode in series.episodes:
-        lines.append(f"| **{episode.id} {episode.title}** | | | | | |")
+    if single_lane:
+        lines += [
+            "| 镜头 | 台词 | 锁定评分 | 状态 |",
+            "|---|---|---|---|",
+        ]
+    else:
+        lines += [
+            "| 镜头 | 台词 | 无锁定评分 | 状态 | 锁定评分 | 状态 |",
+            "| --- | --- | --- | --- | --- | --- |",
+        ]
+    for episode in episodes:
+        if single_lane:
+            lines.append(f"| **{episode.id} {episode.title}** | | | |")
+        else:
+            lines.append(f"| **{episode.id} {episode.title}** | | | | | |")
         for shot in episode.shots:
-            drift = drift_shots.get(shot.id)
             locked = locked_shots.get(shot.id)
-            drift_score = f"{drift.lineage.judge_score:.2f}" if drift and drift.lineage.judge_score is not None else "-"
             locked_score = f"{locked.lineage.judge_score:.2f}" if locked and locked.lineage.judge_score is not None else "-"
+            if single_lane:
+                lines.append(
+                    f"| {shot.id} | {shot.line} | {locked_score} | "
+                    f"{_status_mark(locked) if locked else '-'} |"
+                )
+                continue
+            drift = drift_shots.get(shot.id)
+            drift_score = f"{drift.lineage.judge_score:.2f}" if drift and drift.lineage.judge_score is not None else "-"
             lines.append(
                 f"| {shot.id} | {shot.line} | {drift_score} | "
                 f"{_status_mark(drift) if drift else '-'} | {locked_score} | "
                 f"{_status_mark(locked) if locked else '-'} |"
             )
-    drift_failed = sum(
-        1
-        for shot in drift_shots.values()
-        if shot.lineage.status == ShotStatus.drifted
-    )
-    locked_failed = sum(
-        1
-        for shot in locked_shots.values()
-        if shot.lineage.status == ShotStatus.drifted
-    )
-    total = len(locked_shots) or 1
-    lines += [
-        "",
-        "## 结论",
-        "",
-        f"- 无主体参考：{drift_failed}/{total} 镜头未过一致性门，跨集漂移。",
-        f"- dramaser 锁定：{total - locked_failed}/{total} 镜头通过一致性门。",
-        "",
-        "> replay 模式评分为渲染参数签名与锁定基准的加权距离（无 key、确定性）；"
-        "live 模式由 GLM-4V-Flash 逐镜头结构化打分，门接口一致。",
-        "",
-    ]
+    if single_lane:
+        locked_failed = sum(
+            1
+            for shot in locked_shots.values()
+            if shot.lineage.status == ShotStatus.drifted
+        )
+        total = len(locked_shots)
+        lines += [
+            "",
+            "## 结论",
+            "",
+            f"- dramaser 锁定：{total - locked_failed}/{total} 镜头通过一致性门。",
+            "",
+            "> replay 模式评分为渲染参数签名与锁定基准的加权距离（无 key、确定性）；"
+            "live 模式由 GLM-4V-Flash 逐镜头结构化打分，门接口一致。",
+            "",
+        ]
+    else:
+        drift_failed = sum(
+            1
+            for shot in drift_shots.values()
+            if shot.lineage.status == ShotStatus.drifted
+        )
+        locked_failed = sum(
+            1
+            for shot in locked_shots.values()
+            if shot.lineage.status == ShotStatus.drifted
+        )
+        total = len(locked_shots) or 1
+        lines += [
+            "",
+            "## 结论",
+            "",
+            f"- 无主体参考：{drift_failed}/{total} 镜头未过一致性门，跨集漂移。",
+            f"- dramaser 锁定：{total - locked_failed}/{total} 镜头通过一致性门。",
+            "",
+            "> replay 模式评分为渲染参数签名与锁定基准的加权距离（无 key、确定性）；"
+            "live 模式由 GLM-4V-Flash 逐镜头结构化打分，门接口一致。",
+            "",
+        ]
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text("\n".join(lines), encoding="utf-8")
     return out_path

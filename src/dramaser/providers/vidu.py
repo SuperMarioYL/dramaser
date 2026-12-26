@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import base64
 import os
+import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -107,11 +109,26 @@ class ViduProvider:
     def _poll_task(self, task_id: str) -> str:
         deadline = time.monotonic() + TASK_TIMEOUT_S
         while time.monotonic() < deadline:
-            response = self._client.get(f"{self.base_url}/ent/v2/tasks/{task_id}")
+            try:
+                response = self._client.get(f"{self.base_url}/ent/v2/tasks/{task_id}")
+            except httpx.HTTPError as exc:
+                _warn_retry(task_id, f"{type(exc).__name__}: {exc}")
+                time.sleep(POLL_INTERVAL_S)
+                continue
             if response.status_code != 200:
-                raise SystemExit(
-                    f"Vidu 查询任务失败 HTTP {response.status_code}: {response.text[:300]}"
+                # terminal 4xx (auth/not-found/bad-request) fail fast; 408/429
+                # and 5xx are transient and retried until the deadline
+                if not _is_transient_status(response.status_code):
+                    raise SystemExit(
+                        f"Vidu 查询任务 {task_id} 失败 HTTP {response.status_code}: "
+                        f"{response.text[:300]}"
+                    )
+                _warn_retry(
+                    task_id,
+                    f"HTTP {response.status_code}: {response.text[:120]}",
                 )
+                time.sleep(POLL_INTERVAL_S)
+                continue
             data = response.json()
             state = _dig(data, "state") or _dig(data, "data", "state") or ""
             if state in ("success", "succeed", "completed"):
@@ -122,19 +139,34 @@ class ViduProvider:
                     or _dig(data, "data", "videos", 0, "url")
                 )
                 if not url:
-                    raise SystemExit(f"Vidu 任务成功但缺少视频地址：{str(data)[:300]}")
+                    raise SystemExit(
+                        f"Vidu 任务 {task_id} 成功但缺少视频地址：{str(data)[:300]}"
+                    )
                 return str(url)
             if state in ("fail", "failed", "error"):
-                raise SystemExit(f"Vidu 生成失败：{str(data)[:300]}")
+                raise SystemExit(f"Vidu 任务 {task_id} 生成失败：{str(data)[:300]}")
             time.sleep(POLL_INTERVAL_S)
         raise SystemExit(f"Vidu 任务 {task_id} 超过 {TASK_TIMEOUT_S:.0f}s 未完成")
 
     def _download(self, url: str, out_path: Path) -> None:
-        with self._client.stream("GET", url) as response:
-            response.raise_for_status()
-            with open(out_path, "wb") as fh:
-                for chunk in response.iter_bytes():
-                    fh.write(chunk)
+        out_path = Path(out_path)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=f".{out_path.name}.", suffix=".part", dir=str(out_path.parent)
+        )
+        tmp_path = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                with self._client.stream("GET", url) as response:
+                    response.raise_for_status()
+                    for chunk in response.iter_bytes():
+                        fh.write(chunk)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, out_path)
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
 
     # -- helpers -----------------------------------------------------------------
 
@@ -151,6 +183,17 @@ class ViduProvider:
         if not ref_path.is_file():
             raise SystemExit(f"角色参考图不存在：{ref_path}")
         return _to_data_uri(ref_path)
+
+
+def _is_transient_status(status_code: int) -> bool:
+    """Retry 408/429 and anything outside the 4xx range; terminal 4xx fail fast."""
+    if status_code in (408, 429):
+        return True
+    return not (400 <= status_code < 500)
+
+
+def _warn_retry(task_id: str, reason: str) -> None:
+    print(f"Vidu 任务 {task_id} 轮询重试：{reason}", file=sys.stderr)
 
 
 def _dig(data: Any, *keys: Any) -> Any:

@@ -133,8 +133,8 @@
           "en": "Implemented routes"
         },
         "body": {
-          "zh": "无 key 回放 demo、Vidu 主体参考生成（需 key，按公开 ent/v2 文档实现）、GLM-4V-Flash 结构化评审（需 key）、剪映 draft 导出（pyJianYingDraft 0.3）、抖音 60s 预设（9:16 / 时长档 / 安全区）、git 友好的系列工程。live 生成与评审需要 VIDU_API_KEY 与 ZHIPU_API_KEY；replay 回放无需任何 key。v0.3 起 `check draft` 逐镜头核对每条台词都有字幕，`--series` 指向的文件名会被原样写回。",
-          "en": "The no-key replay demo, Vidu subject-reference generation (key required; built from the public ent/v2 docs), GLM-4V-Flash structured judging (key required), JianYing draft export (pyJianYingDraft 0.3), the Douyin 60s preset (9:16 / tier / safe zone), and a git-friendly series project. Live generation and judging need VIDU_API_KEY and ZHIPU_API_KEY; the replay demo needs no key at all. Since v0.3, `check draft` verifies that every shot line has a subtitle, and lineage is written back to the exact file passed to `--series`."
+          "zh": "无 key 回放 demo、Vidu 主体参考生成（需 key，按公开 ent/v2 文档实现）、GLM-4V-Flash 结构化评审（需 key）、剪映 draft 导出（pyJianYingDraft 0.3）、抖音 60s 预设（9:16 / 时长档 / 安全区）、git 友好的系列工程。live 生成与评审需要 VIDU_API_KEY 与 ZHIPU_API_KEY；replay 回放无需任何 key。v0.3 起 `check draft` 逐镜头核对每条台词都有字幕，`--series` 指向的文件名会被原样写回；v0.4 起 series.yaml 原子保存、YAML 转义与换行无损往返，批量生成与复评逐镜头落盘血缘，`check draft` 拒绝空视频轨与零覆盖，`generate` 报告只展示实际评分泳道，Vidu 轮询对瞬态错误重试并原子下载产物。",
+          "en": "The no-key replay demo, Vidu subject-reference generation (key required; built from the public ent/v2 docs), GLM-4V-Flash structured judging (key required), JianYing draft export (pyJianYingDraft 0.3), the Douyin 60s preset (9:16 / tier / safe zone), and a git-friendly series project. Live generation and judging need VIDU_API_KEY and ZHIPU_API_KEY; the replay demo needs no key at all. Since v0.3, `check draft` verifies that every shot line has a subtitle, and lineage is written back to the exact file passed to `--series`; since v0.4, series.yaml saves are atomic with lossless escape and newline round-trips, batch generation and re-judging persist lineage per shot, `check draft` rejects empty video tracks and zero-coverage results, `generate` reports only the lane it actually scored, and Vidu polling retries transient errors with atomic asset downloads."
         },
         "image": {
           "light": "/assets/presentation/integrations-light.svg",
@@ -277,8 +277,8 @@
       "en": "The consistency score is a quality gate, not ground truth; the threshold is configurable (0.85 by default) and spot-checking drifted verdicts is recommended."
     },
     {
-      "zh": "明确不做（v0.2 / v0.3 保持不变）：Web 工作台、剧本到分镜的 LLM 自动拆解、TTS 配音与声音克隆、ASR 自动字幕、BGM 选配、自动发布抖音/视频号、多用户账号系统。",
-      "en": "Explicitly out of scope (unchanged in v0.2 / v0.3): a web workbench, LLM script-to-storyboard splitting, TTS and voice cloning, ASR subtitles, BGM selection, auto-publishing to Douyin/Channels, and multi-user accounts."
+      "zh": "明确不做（v0.2 / v0.3 / v0.4 保持不变）：Web 工作台、剧本到分镜的 LLM 自动拆解、TTS 配音与声音克隆、ASR 自动字幕、BGM 选配、自动发布抖音/视频号、多用户账号系统。",
+      "en": "Explicitly out of scope (unchanged in v0.2 / v0.3 / v0.4): a web workbench, LLM script-to-storyboard splitting, TTS and voice cloning, ASR subtitles, BGM selection, auto-publishing to Douyin/Channels, and multi-user accounts."
     }
   ],
   "cta": {
@@ -302,8 +302,8 @@
     }
   },
   "meta": {
-    "content_version": "3",
-    "source_version": "v0.3.0",
+    "content_version": "4",
+    "source_version": "v0.4.0",
     "visual_profile": "neon-particle",
     "web_factory_ref": "03e7ec8a416f868b847d13b3023bf7d1215db767"
   }

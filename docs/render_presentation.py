@@ -298,7 +298,7 @@ def render(repo: Path) -> None:
             slug = f"{kind}{'-mobile' if mobile else ''}-{mode}"
             css = (
                 'text{font-family:Arial,"Noto Sans",sans-serif}.flow{stroke-dasharray:10 110;'
-                "animation:flow 6s linear infinite}.pulse{animation:pulse 5s ease-in-out"
+                "animation:flow 6s linear infinite}.pulse{animation:pulse 5s ease-in-out "
                 "infinite}.turn{transform-box:fill-box;transform-origin:center;animation:"
                 "turn 36s linear infinite}@keyframes flow{to{stroke-dashoffset:-360}}"
                 "@keyframes pulse{0%,100%{opacity:.45}50%{opacity:1}}@keyframes turn{to{"

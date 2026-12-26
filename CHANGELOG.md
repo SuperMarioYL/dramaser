@@ -3,6 +3,36 @@
 本项目的显著变更记录在本文件。版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)，
 发布标签格式为 `v<version>`（见 [VERSION](VERSION)）。
 
+## [0.4.0] — 2026-12-27
+
+项目文件持久化与质量门加固：`series.yaml` 不再因写入失败截断，批量生成中途失败保留已完成镜头，
+`check draft` 与 `generate` 的输出如实反映实际状态。
+
+### 修复
+
+- `series.yaml` 原子保存：先写同目录临时文件并 `fsync`，完整写入后原子替换目标文件；
+  写入或替换失败时清理临时文件，原文件保持逐字节不变，避免磁盘写满或进程中断导致
+  分镜、锁定血缘与产物索引全部丢失。
+- YAML 子集往返无损：双引号标量按单次从左到右扫描解码转义，`C:\new` 这类反斜杠路径
+  不再被误解码出换行；含换行、制表符或控制字符的标量会加引号转义，`action` 与分集
+  标题中的换行可正常保存并回读。
+- 批量生成、局部重生成与 `check consistency` 在每个镜头完成后立即落盘血缘：后续镜头
+  缺产物、评审失败或生成报错时，前面已完成镜头的血缘与产物保持可达，重跑不会重复计费。
+- `check draft` 消除空过：显式传入分镜到分集的映射，不再从素材名切分猜集数；视频轨为空、
+  视频段未匹配期望分镜或期望台词非空但零覆盖都判失败，分镜 id 不遵循 `<episode>_sNN`
+  时字幕覆盖同样生效。
+- 显式传入不存在的 `--series` 路径时 `check draft` 与其它命令一样报「找不到系列工程文件」，
+  不再静默降级为不含字幕覆盖的裸 draft 校验；省略 `--series` 时保留自动加载当前目录
+  `series.yaml` 或裸校验的既有行为。
+- `generate` 的一致性报告改为单泳道：只展示实际评分镜头的锁定列与结论，不再输出未评分的
+  解锁列和伪造的「无主体参考」跨集漂移结论；成功提示打印实际写入的 `--series` 路径。
+- Vidu 任务轮询对 408/429/5xx 与 `httpx` 网络异常重试至截止时间，重试诊断、超时与终态错误
+  都包含 `task_id`；产物下载先写同目录临时文件再原子替换，失败清理，不留下截断文件。
+
+### 其他
+
+- 版本面统一到 0.4.0。
+
 ## [0.3.0] — 2026-11-23
 
 CLI 与校验层的契约修复：`--series` 不再写错文件，手改模板可以加载，
@@ -83,6 +113,7 @@ live 闭环修复：`generate → 复评 → export → 剪映` 全链路对真�
 - CI（lint + test）与 release workflow（tag → wheel + sdist + checksums），
   PyPI 发布默认关闭、按仓库变量开启。
 
+[0.4.0]: https://github.com/SuperMarioYL/dramaser/releases/tag/v0.4.0
 [0.3.0]: https://github.com/SuperMarioYL/dramaser/releases/tag/v0.3.0
 [0.2.0]: https://github.com/SuperMarioYL/dramaser/releases/tag/v0.2.0
 [0.1.0]: https://github.com/SuperMarioYL/dramaser/releases/tag/v0.1.0

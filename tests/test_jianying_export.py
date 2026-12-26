@@ -16,11 +16,13 @@ from pathlib import Path
 
 import pytest
 from PIL import Image
+from typer.testing import CliRunner
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
+from dramaser.cli import app  # noqa: E402
 from dramaser.jianying import check_draft, check_draft_for_series, export_draft, install_draft  # noqa: E402
 from dramaser.providers.base import GenerationRequest, ReplayProvider  # noqa: E402
 from dramaser.series import (  # noqa: E402
@@ -284,6 +286,81 @@ def test_check_draft_requires_every_shot_line_as_subtitle(tmp_path: Path) -> Non
     coverage = results["每条台词都有字幕"]
     assert not coverage.ok
     assert "台词 ep01_s01" in coverage.detail
+
+
+def test_check_draft_fails_when_video_track_is_empty(tmp_path: Path) -> None:
+    """An emptied video track must not pass every check vacuously."""
+    series, assets = _make_series(tmp_path)
+    series = series.model_copy(update={"episodes": [series.episodes[0]]})
+    assets = {k: v for k, v in assets.items() if k.startswith("ep01_")}
+    draft_dir = export_draft(series, series.episodes, tmp_path / "jianying", assets)
+
+    intact = {r.name: r for r in check_draft_for_series(draft_dir, series)}
+    assert all(r.ok for r in intact.values()), [r.detail for r in intact.values() if not r.ok]
+    assert intact["视频段连续无空洞"].detail == "总时长 10.0s"
+    assert intact["每集不超时长档（60s）"].detail == "1 集全部达标"
+    assert intact["每条台词都有字幕"].detail == "2 条台词齐全"
+
+    content_path = draft_dir / "draft_content.json"
+    content = json.loads(content_path.read_text(encoding="utf-8"))
+    for track in content["tracks"]:
+        if track["type"] == "video":
+            track["segments"] = []
+    content_path.write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8")
+
+    results = {r.name: r for r in check_draft_for_series(draft_dir, series)}
+    assert not results["视频段连续无空洞"].ok
+    assert not results["每条台词都有字幕"].ok
+
+    series_path = tmp_path / "series.yaml"
+    series.save(series_path)
+    result = CliRunner().invoke(
+        app, ["check", "draft", str(draft_dir), "--series", str(series_path)]
+    )
+    assert result.exit_code != 0
+    assert "视频段连续无空洞" in result.output
+    assert "未过" in result.output
+
+
+def test_check_draft_fails_coverage_for_nonconforming_shot_ids(tmp_path: Path) -> None:
+    """Shot ids like ``one``/``two`` must still be covered by subtitles."""
+    base_series, base_assets = _make_series(tmp_path)
+    shots = [
+        Shot(id="one", characters=["ayao"], line="台词 one", action="测试动作",
+             camera="中景", duration_s=5.0),
+        Shot(id="two", characters=["ayao"], line="台词 two", action="测试动作",
+             camera="中景", duration_s=5.0),
+    ]
+    episode = base_series.episodes[0].model_copy(update={"shots": shots})
+    series = base_series.model_copy(update={"episodes": [episode]})
+    assets = {"one": base_assets["ep01_s01"], "two": base_assets["ep01_s02"]}
+    draft_dir = export_draft(series, series.episodes, tmp_path / "jianying", assets)
+
+    intact = {r.name: r for r in check_draft_for_series(draft_dir, series)}
+    assert all(r.ok for r in intact.values()), [r.detail for r in intact.values() if not r.ok]
+    assert intact["每条台词都有字幕"].detail == "2 条台词齐全"
+    assert intact["每集不超时长档（60s）"].detail == "1 集全部达标"
+
+    content_path = draft_dir / "draft_content.json"
+    content = json.loads(content_path.read_text(encoding="utf-8"))
+    text_track = next(t for t in content["tracks"] if t["type"] == "text")
+    text_track["segments"].pop(0)
+    content_path.write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8")
+
+    results = {r.name: r for r in check_draft_for_series(draft_dir, series)}
+    coverage = results["每条台词都有字幕"]
+    assert not coverage.ok
+    assert "缺失：ep01: 台词 one" in coverage.detail
+    assert "0 条台词齐全" not in coverage.detail
+
+    series_path = tmp_path / "series.yaml"
+    series.save(series_path)
+    result = CliRunner().invoke(
+        app, ["check", "draft", str(draft_dir), "--series", str(series_path)]
+    )
+    assert result.exit_code != 0
+    assert "每条台词都有字幕" in result.output
+    assert "未过" in result.output
 
 
 # ---------------------------------------------------------------------------

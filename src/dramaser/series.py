@@ -18,6 +18,7 @@ from __future__ import annotations
 import importlib.resources
 import os
 import re
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -120,11 +121,25 @@ def _unquote(token: str) -> str:
     body = token[1:-1]
     if quote == "'":
         return body.replace("''", "'")
-    return (
-        body.replace('\\"', '"')
-        .replace("\\\\", "\\")
-        .replace("\\n", "\n")
-    )
+    decoded: list[str] = []
+    i = 0
+    escapes = {"\\": "\\", '"': '"', "n": "\n", "r": "\r", "t": "\t"}
+    while i < len(body):
+        ch = body[i]
+        if ch != "\\":
+            decoded.append(ch)
+            i += 1
+            continue
+        nxt = body[i + 1] if i + 1 < len(body) else ""
+        if nxt in escapes:
+            decoded.append(escapes[nxt])
+            i += 2
+        else:
+            # unknown escape: keep the backslash itself, then re-scan the next
+            # character as ordinary text
+            decoded.append("\\")
+            i += 1
+    return "".join(decoded)
 
 
 def _parse_flow_sequence(text: str) -> list[Any]:
@@ -338,7 +353,13 @@ def _format_scalar(value: Any) -> str:
     if isinstance(value, (int, float)):
         return text
     if _needs_quotes(text):
-        escaped = text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+        escaped = (
+            text.replace("\\", "\\\\")
+            .replace('"', '\\"')
+            .replace("\n", "\\n")
+            .replace("\r", "\\r")
+            .replace("\t", "\\t")
+        )
         return f'"{escaped}"'
     return text
 
@@ -351,6 +372,8 @@ def _needs_quotes(text: str) -> bool:
     if _PLAIN_INT.fullmatch(text) or _PLAIN_FLOAT.fullmatch(text):
         return True
     if text != text.strip():
+        return True
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in text):
         return True
     if text[0] in "-?:#&*!|>%@`{}[],'\"" :
         return True
@@ -429,7 +452,28 @@ class Series(BaseModel):
         return series
 
     def save(self, path: str | Path) -> None:
-        Path(path).write_text(yaml_dump(self.to_doc()), encoding="utf-8")
+        """Write the project file atomically.
+
+        A truncated ``series.yaml`` loses every shot's lineage and paid assets,
+        so the new document goes to a same-directory temp file first: write,
+        flush, fsync, then ``os.replace`` onto the target. Any failure removes
+        the temp file and leaves the existing file byte-identical.
+        """
+        path = Path(path)
+        text = yaml_dump(self.to_doc())
+        fd, tmp_name = tempfile.mkstemp(
+            dir=path.parent, prefix=f".{path.name}.", suffix=".tmp"
+        )
+        tmp = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(text)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp, path)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
 
     def to_doc(self) -> dict[str, Any]:
         """Serializable tree; pending lineages are omitted to keep files lean."""

@@ -340,10 +340,11 @@ def init(
 
 def _generate_shots(
     series: Series,
-    series_dir: Path,
+    series_path: Path,
     shots: list[Shot],
     provider_name: str,
 ) -> None:
+    series_dir = series_path.parent
     provider = make_provider(provider_name)
     judge = ReplayJudge() if provider_name == "replay" else Glm4VFlashJudge()
     if provider_name == "replay":
@@ -373,6 +374,9 @@ def _generate_shots(
         shot.lineage.provider = result.provider
         shot.lineage.params_hash = result.params_hash
         shot.lineage.asset = _rel_asset(series_dir, result.asset)
+        # persist after every shot: a later failure must not orphan the paid
+        # asset whose lineage was already recorded
+        series.save(series_path)
         mark = "锁定" if shot.lineage.status == ShotStatus.locked else "漂移"
         console.print(
             f"    一致性 {shot.lineage.judge_score:.2f} → {mark}"
@@ -394,18 +398,17 @@ def generate(
     except KeyError:
         raise SystemExit(f"分集 {episode} 不存在；可用：{[e.id for e in series.episodes]}")
     console.print(f"[bold]{series.title} · {episode} {episode_obj.title}[/bold]")
-    _generate_shots(series, series_dir, list(episode_obj.shots), provider)
-    series.save(series_path)
+    _generate_shots(series, series_path, list(episode_obj.shots), provider)
     report_path = render_report(
         series,
-        {},
+        None,
         {s.id: s for s in episode_obj.shots},
         series_dir / "reports" / f"consistency-{episode}.md",
         series.gates.consistency_threshold,
         mode=f"live/{provider}",
     )
     drifted = [s.id for s in episode_obj.shots if s.lineage.status == ShotStatus.drifted]
-    console.print(f"[green]血缘已写入[/green] {series_dir / 'series.yaml'}")
+    console.print(f"[green]血缘已写入[/green] {_repo_relative(series_path)}")
     console.print(f"[green]报告[/green] {_repo_relative(report_path)}")
     if drifted:
         console.print(f"[yellow]漂移镜头[/yellow]：{', '.join(drifted)} → 运行 "
@@ -422,7 +425,6 @@ def regen(
 ) -> None:
     """分镜级局部重生成：只重烧目标镜头，其余血缘与产物保持不变。"""
     series, series_path = _load_series(series_arg)
-    series_dir = series_path.parent
     if shot_id is None:
         targets = [s for s in series.all_shots() if s.lineage.status == ShotStatus.drifted]
         if not targets:
@@ -435,8 +437,7 @@ def regen(
             raise SystemExit(f"镜头 {shot_id} 不存在")
     before = {s.id: (s.lineage.params_hash, s.lineage.asset) for s in series.all_shots()}
     console.print(f"regen {len(targets)} 个镜头：{[s.id for s in targets]}")
-    _generate_shots(series, series_dir, targets, provider)
-    series.save(series_path)
+    _generate_shots(series, series_path, targets, provider)
     unchanged = [
         s.id
         for s in series.all_shots()
@@ -526,9 +527,11 @@ def check_consistency(
         frame = extract_judge_frame(asset, asset.parent)
         verdict = judge.score_shot(frame, shot, series)
         apply_gate(shot, verdict, threshold)
+        # persist each judged shot immediately so a later failure keeps the
+        # verdicts already paid for
+        series.save(series_path)
         console.print(f"  {shot.id}: {shot.lineage.judge_score:.2f} "
                       f"{'锁定' if shot.lineage.status == ShotStatus.locked else '漂移'}")
-    series.save(series_path)
     drifted = [s.id for s in shots if s.lineage.status == ShotStatus.drifted]
     console.print(f"[green]已更新[/green] {series_arg}；漂移镜头："
                   f"{', '.join(drifted) if drifted else '无'}")
@@ -539,7 +542,9 @@ def check_draft_cmd(
     draft_dir: Path = typer.Argument(
         None, help="draft 目录（缺省取 jianying-drafts/ 下最新的 dramaser_*）"
     ),
-    series_arg: Path = typer.Option(Path("series.yaml"), "--series"),
+    series_arg: Path | None = typer.Option(
+        None, "--series", help="系列工程文件（缺省时当前目录有 series.yaml 则加载）"
+    ),
 ) -> None:
     """校验 draft 结构与平台规范（可打开性、安全区、时长档）。"""
     path = Path(draft_dir) if draft_dir else None
@@ -552,8 +557,14 @@ def check_draft_cmd(
     if not (path / "draft_content.json").is_file():
         raise SystemExit(f"{path} 下没有 draft_content.json")
     series: Series | None = None
-    if Path(series_arg).is_file():
-        series = Series.load(series_arg)
+    if series_arg is None:
+        default = Path("series.yaml")
+        if default.is_file():
+            series = Series.load(default)
+    else:
+        # an explicitly supplied --series path must exist; silently dropping
+        # to the weaker bare check would hide a typo
+        series, _ = _load_series(series_arg)
     if series is not None:
         results = check_draft_for_series(path, series)
     else:

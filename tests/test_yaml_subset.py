@@ -39,3 +39,26 @@ def test_hash_inside_quoted_value_is_not_comment() -> None:
     """Comment stripping must respect quotes: '#' in a value stays content."""
     tree = {"palette": ["#2b2340", "#a98f6f"], "note": "a # b"}
     assert yaml_load(yaml_dump(tree)) == tree
+
+
+def test_escaped_backslash_before_n_roundtrips() -> None:
+    """Quoted scalars escape backslashes once, so ``\\n`` stays a literal pair."""
+    original = {"line": "时间: C:\\new\\片头.png"}
+    loaded = yaml_load(yaml_dump(original))
+    assert loaded == original
+    assert "\n" not in loaded["line"]
+
+
+def test_quoted_and_plain_backslash_scalars_roundtrip() -> None:
+    quoted = "时间: C:\\path\\片头.png"
+    plain = "C:\\new\\片头.png"
+    assert yaml_load(yaml_dump({"quoted": quoted})) == {"quoted": quoted}
+    assert yaml_load(yaml_dump({"plain": plain})) == {"plain": plain}
+    assert yaml_load(r'line: "C:\\new"')["line"] == "C:\\new"
+
+
+def test_newline_bearing_scalar_roundtrips() -> None:
+    original = {"action": "镜头一\n镜头二"}
+    assert yaml_load(yaml_dump(original)) == original
+    assert yaml_load(yaml_dump({"tabbed": "a\tb"})) == {"tabbed": "a\tb"}
+

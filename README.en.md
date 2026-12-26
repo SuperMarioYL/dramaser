@@ -13,9 +13,9 @@
 
 <img src="https://readme-typing-svg.demolab.com/?font=Fira+Code&weight=600&size=24&pause=1500&color=E656D5&center=true&vCenter=true&random=false&width=680&lines=uv+run+dramaser+demo;%E2%86%92+3+episodes+x+3+shots%2C+replayed+with+no+API+key;%E2%86%92+6%2F9+unlocked+shots+flagged+as+drift;%E2%86%92+JianYing+draft+opens+directly" alt="uv run dramaser demo → 3 episodes x 3 shots, replayed with no API key → 6/9 unlocked shots flagged as drift → JianYing draft opens directly">
 
-`v0.3.0` · `Python 3.12+` · [MIT](LICENSE)
+`v0.4.0` · `Python 3.12+` · [MIT](LICENSE)
 
-[![Version](https://img.shields.io/badge/version-0.3.0-e656d5)](https://github.com/SuperMarioYL/dramaser/releases)
+[![Version](https://img.shields.io/badge/version-0.4.0-e656d5)](https://github.com/SuperMarioYL/dramaser/releases)
 [![Python](https://img.shields.io/badge/python-3.12%2B-3776ab)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-MIT-e656d5)](./LICENSE)
 [![No-key demo](https://img.shields.io/badge/demo-no--key%20replay-e656d5)](#quickstart)
@@ -69,8 +69,9 @@ video + subtitle tracks   pass   video=1 text=1
 material files on disk    pass   all present
 segments chained          pass   43.0s total
 per-episode tier (60s)    pass   3 episodes within budget
-subtitles in safe zone    pass   9 cues (bottom≥12%)
-every line subtitled      pass   9 lines covered (when series.yaml is present)
+subtitles in safe zone    pass   9 cues (bottom>=12%)
+subtitle track non-empty  pass   9 lines
+every line subtitled      pass   9 lines covered
 ```
 
 ## Quickstart
@@ -132,7 +133,7 @@ A single-process Python CLI — no services, no daemons. One `series.yaml` proje
 | [report.py](src/dramaser/report.py) | drift-vs-lock comparison GIF + consistency report + demo record |
 | [cli.py](src/dramaser/cli.py) | demo / init / generate / regen / export / check |
 
-Shot lineage is what makes partial regeneration possible: every shot persists `run_id / provider / params_hash / judge_score / status`, `regen` replaces only `status=drifted` shots, and the rest reuse their locked assets without re-burning API credits.
+Shot lineage is what makes partial regeneration possible: every shot persists `run_id / provider / params_hash / judge_score / status`, `regen` replaces only `status=drifted` shots, and the rest reuse their locked assets without re-burning API credits. Batch generation and re-judging write `series.yaml` atomically after every shot, so a mid-run failure keeps the lineage of shots already completed.
 
 ## Capabilities
 
@@ -196,7 +197,8 @@ Open format plus closed in-the-loop control is deliberate: the moat is the combi
 ## Roadmap
 
 - **v0.2 (released)**: live-loop fixes — video assets re-judged through an extracted frame, export chained by actual media durations, `--draft-dir`, and empty mappings read back from series.yaml.
-- **v0.3 (current)**: CLI path contracts (lineage is written back to the file given to `--series`; `init` accepts an existing empty directory), hand-edited series.yaml templates and nested blocks load, `check draft` verifies every shot line has a subtitle, and the demo exits non-zero when the locked lane misses its gate.
+- **v0.3 (released)**: CLI path contracts (lineage is written back to the file given to `--series`; `init` accepts an existing empty directory), hand-edited series.yaml templates and nested blocks load, `check draft` verifies every shot line has a subtitle, and the demo exits non-zero when the locked lane misses its gate.
+- **v0.4 (current)**: atomic series.yaml saves plus escape/newline round-trip fixes, per-shot lineage persistence during batch generation and re-judging, `check draft` rejects empty video tracks and zero-coverage results and handles non-conforming shot ids, an explicit missing `--series` path fails, `generate` reports only the lane it scored and prints the real write path, and Vidu polling retries transient errors with atomic asset downloads.
 - **Candidates (not committed)**: per-shot `--judge auto` selection for mixed-provider series, a local CLIP-embedding judge (same gate interface), a Kling adapter (the provider interface already leaves the extension point), and a hosted team workbench.
 - **Explicitly out of scope**: web workbench (CLI first — teams hand over git repos), LLM script-to-storyboard splitting (hand-written YAML storyboards), TTS and voice cloning (the sheet only stores a voice field), ASR subtitles (subtitle text comes from the shot `line` field), BGM selection, auto-publishing to Douyin/Channels, multi-user accounts.
 
